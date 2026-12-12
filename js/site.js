@@ -61,10 +61,12 @@ contrast?.addEventListener("click", () => {
 });
 
 const header = document.querySelector(".site-header");
+let headerCompact = false;
 function onScroll() {
-  const scrolled = scrollY > 80;
-  header?.classList.toggle("is-scrolled", scrolled);
-  document.querySelector(".utility")?.classList.toggle("is-hidden", scrolled);
+  if (!headerCompact && scrollY > 120) headerCompact = true;
+  else if (headerCompact && scrollY < 8) headerCompact = false;
+  header?.classList.toggle("is-scrolled", headerCompact);
+  document.querySelector(".utility")?.classList.toggle("is-hidden", headerCompact);
 }
 onScroll();
 addEventListener("scroll", onScroll, { passive: true });
@@ -82,7 +84,7 @@ function mountPill(scroller) {
     scroller.parentNode.insertBefore(wrap, scroller);
     wrap.append(scroller, track);
   } else {
-    document.body.append(track);
+    (document.querySelector(".page") || document.body).append(track);
   }
   const scrollEl = () => (isPage ? document.scrollingElement : scroller);
   function place() {
@@ -152,7 +154,154 @@ if (menu && !("closedBy" in HTMLDialogElement.prototype)) {
   menu.addEventListener("pointerup", (event) => { if (pressedOutside && outside(event)) menu.close(); });
 }
 
+addEventListener("pointerdown", (event) => {
+  const button = event.target.closest?.(".close-x");
+  if (!button) return;
+  button.classList.add("is-held");
+  button.classList.remove("is-pop");
+});
+const releaseClose = () => {
+  document.querySelectorAll(".close-x.is-held, .legal-nav a.is-held").forEach((button) => button.classList.remove("is-held"));
+};
+addEventListener("pointerup", releaseClose);
+addEventListener("pointercancel", releaseClose);
+addEventListener("click", (event) => {
+  const button = event.target.closest?.(".close-x");
+  const dialog = button?.closest("dialog");
+  if (!button || !dialog?.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (button.dataset.closing === "1") return;
+  button.dataset.closing = "1";
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduce) {
+    button.classList.remove("is-pop");
+    void button.offsetWidth;
+    button.classList.add("is-pop");
+  }
+  window.setTimeout(() => {
+    if (dialog.open) dialog.close();
+    button.dataset.closing = "";
+  }, reduce ? 0 : 280);
+}, true);
+
 const legalDialog = document.querySelector("#legal-dialog");
+function renderLegal(article) {
+  const title = article.querySelector("h1")?.textContent.trim() || "Legal";
+  const sections = [];
+  let current = null;
+  let short = "";
+  [...article.children].forEach((node) => {
+    if (node.tagName === "H2") {
+      current = { title: node.textContent.replace(/^\d+\.\s*/, ""), html: "" };
+      sections.push(current);
+    } else if (node.tagName === "P" && !current && node.querySelector("strong")) {
+      short = node.textContent.replace(/^The short version\.\s*/i, "");
+    } else if (current && node.tagName === "P") {
+      current.html += node.innerHTML;
+    }
+  });
+  const shell = document.createElement("div");
+  shell.className = "legal-shell";
+  shell.innerHTML = `
+    <header class="legal-head">
+      <img src="/assets/brand/logo-lockup.png" alt="Blue Hummingbird Care" width="220" height="116">
+      <div>
+        <p>Blue Hummingbird Care Ltd.</p>
+        <h2 id="legal-title">${title}</h2>
+        <p>Effective December 7, 2026</p>
+      </div>
+      <button class="close-x" type="button" data-legal-close aria-label="Close">×</button>
+    </header>
+    <div class="legal-main">
+      <nav class="legal-nav" aria-label="On this page">
+        <p>ON THIS PAGE</p>
+        <div class="legal-indicator" hidden></div>
+        ${sections.map((section, index) => `<a href="#legal-s${index}"><span class="legal-copy"><b>${String(index + 1).padStart(2, "0")}</b>${section.title}</span></a>`).join("")}
+      </nav>
+      <div class="legal-scroll">
+        ${short ? `<article class="legal-short"><h3>The short version</h3><p>${short}</p></article>` : ""}
+        ${sections.map((section, index) => `<article class="legal-card" id="legal-s${index}"><h3><b>${index + 1}</b>${section.title}</h3><p>${section.html}</p></article>`).join("")}
+      </div>
+    </div>
+    <footer class="legal-foot">
+      <button class="back" type="button" data-legal-top>↑ Back to top</button>
+      <a class="btn btn-primary" href="/contact.html">Contact us</a>
+    </footer>`;
+  const scroll = shell.querySelector(".legal-scroll");
+  const nav = shell.querySelector(".legal-nav");
+  const indicator = nav.querySelector(".legal-indicator");
+  const links = [...nav.querySelectorAll("a")];
+  const cards = [...scroll.querySelectorAll(".legal-card")];
+  let stick = false;
+  let placed = false;
+  const moveIndicator = (index) => {
+    const link = links[index];
+    if (!link || !indicator) return;
+    const top = link.offsetTop;
+    const height = link.offsetHeight;
+    if (!height) return;
+    if (!placed) indicator.style.transition = "none";
+    indicator.hidden = false;
+    indicator.style.transform = `translateY(${top}px)`;
+    indicator.style.height = `${height}px`;
+    if (!placed) {
+      indicator.offsetHeight;
+      indicator.style.transition = "";
+      placed = true;
+    }
+  };
+  const setCurrent = (index) => {
+    links.forEach((link, item) => {
+      const on = item === index;
+      link.classList.toggle("is-current", on);
+      if (on) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    });
+    moveIndicator(index);
+  };
+  const mark = () => {
+    if (!legalDialog?.open || scroll.clientHeight === 0) return;
+    const top = scroll.getBoundingClientRect().top;
+    let active = 0;
+    cards.forEach((card, index) => {
+      if (card.getBoundingClientRect().top - top <= 48) active = index;
+    });
+    setCurrent(active);
+  };
+  links.forEach((link, index) => {
+    link.addEventListener("pointerdown", () => {
+      link.classList.add("is-held");
+      link.classList.remove("is-pop");
+    });
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      stick = true;
+      setCurrent(index);
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        link.classList.remove("is-pop");
+        void link.offsetWidth;
+        link.classList.add("is-pop");
+      }
+      const card = cards[index];
+      if (!card) return;
+      const top = card.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
+      scroll.scrollTo({ top, behavior: "smooth" });
+    });
+  });
+  scroll.addEventListener("wheel", () => { stick = false; }, { passive: true });
+  scroll.addEventListener("touchmove", () => { stick = false; }, { passive: true });
+  scroll.addEventListener("keydown", () => { stick = false; });
+  scroll.addEventListener("scroll", () => { if (!stick) mark(); }, { passive: true });
+  shell.querySelector("[data-legal-top]").addEventListener("click", () => {
+    stick = true;
+    setCurrent(0);
+    scroll.scrollTo({ top: 0, behavior: "smooth" });
+  });
+  shell.querySelector("[data-legal-close]").addEventListener("click", () => legalDialog.close());
+  setCurrent(0);
+  return shell;
+}
 document.querySelectorAll("[data-legal]").forEach((link) => {
   link.addEventListener("click", async (event) => {
     if (!legalDialog) return;
@@ -162,10 +311,9 @@ document.querySelectorAll("[data-legal]").forEach((link) => {
       const html = await response.text();
       const doc = new DOMParser().parseFromString(html, "text/html");
       const article = doc.querySelector("article");
-      const body = legalDialog.querySelector(".legal-body");
-      body.replaceChildren();
-      if (article) body.append(document.importNode(article, true));
+      legalDialog.replaceChildren(article ? renderLegal(article) : document.createTextNode(""));
       legalDialog.showModal();
+      requestAnimationFrame(() => legalDialog.querySelector(".legal-scroll")?.dispatchEvent(new Event("scroll")));
     } catch {
       location.href = link.href;
     }
@@ -219,7 +367,26 @@ document.querySelectorAll("form[data-deliver]").forEach((form) => {
   });
 });
 
-document.querySelectorAll("select[name=service]").forEach((select) => {
+document.querySelectorAll(".upload").forEach((zone) => {
+  const input = zone.querySelector("input[type=file]");
+  const name = zone.querySelector("[data-file-name]");
+  const show = () => { name.textContent = input.files?.[0]?.name || "Click to upload or drag and drop"; };
+  zone.addEventListener("dragover", (event) => { event.preventDefault(); zone.classList.add("is-over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
+  zone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    zone.classList.remove("is-over");
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    input.files = transfer.files;
+    show();
+  });
+  input.addEventListener("change", show);
+});
+
+document.querySelectorAll("select[name=service], select[name=position]").forEach((select) => {
   const pick = document.createElement("div");
   pick.className = "pick";
   select.before(pick);
@@ -257,7 +424,8 @@ document.querySelectorAll("select[name=service]").forEach((select) => {
   select.addEventListener("click", (event) => event.preventDefault());
   function paint() {
     const chosen = select.value;
-    text.textContent = chosen ? select.selectedOptions[0].textContent : "Select an option";
+    const placeholder = [...select.options].find((option) => !option.value)?.textContent || "Select an option";
+    text.textContent = chosen ? select.selectedOptions[0].textContent : placeholder;
     face.classList.toggle("is-empty", !chosen);
     menu.querySelectorAll("[role=option]").forEach((item) => {
       const on = item.dataset.value === chosen;
@@ -326,8 +494,7 @@ function showEmailError() {
 function phoneProblem(phone) {
   const value = phone?.value.trim() || "";
   if (!value) return "Enter your phone number.";
-  if (/[^0-9+\s()[\]{}.-]/.test(value)) return "Use only numbers and characters such as + ( ) [ ] -.";
-  if (!/\d/.test(value)) return "Enter a phone number with digits.";
+  if (/[^0-9+\s()[\]{}.-]/.test(value) || !/\d/.test(value)) return "Use only numbers.";
   return "";
 }
 function showPhoneError() {
@@ -435,6 +602,18 @@ if (book) {
     });
     timeBox.append(input, slot);
   });
+  function bindHold(root, selector) {
+    root.addEventListener("pointerdown", (event) => {
+      const target = event.target.closest(selector);
+      if (!target || target.disabled || target.classList.contains("is-outside") || target.classList.contains("is-booked")) return;
+      target.classList.add("is-held");
+    });
+  }
+  bindHold(timeBox, ".slot");
+  bindHold(grid, ".day");
+  const releaseHold = () => document.querySelectorAll(".day.is-held, .slot.is-held").forEach((node) => node.classList.remove("is-held"));
+  addEventListener("pointerup", releaseHold);
+  addEventListener("pointercancel", releaseHold);
   timeBox.classList.add("is-entering");
   timeBox.querySelector(".slot:last-of-type")?.addEventListener("animationend", () => timeBox.classList.remove("is-entering"), { once: true });
   function paint() {
